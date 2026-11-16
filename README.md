@@ -1,0 +1,41 @@
+# Redelivery Lab
+
+消費者已經落庫，但發送端沒收到 ACK。再送同一筆「列印」事件，會多產生一筆工作嗎？
+
+```sh
+python -m redelivery demo --consumer naive
+python -m redelivery demo --consumer idempotent
+```
+
+第一個命令得到 `effects: [0, 1, 2]`，退出碼 1；第二個得到 `[0, 1, 1]`，退出碼 0。兩次都是真實的 loopback HTTP 和暫存 SQLite：**提交第一筆交易後，服務端故意關閉連線，不回 ACK**。差異在於第二個消費者對事件 ID 有唯一約束。範例不會連線印表機或訊息佇列。
+
+## 測自己的消費者
+
+在可丟棄的本機測試服務提供兩個端點，再執行 `python -m redelivery probe http://127.0.0.1:8080`。這個命令真的會送出兩筆請求。
+
+- `POST /events`：兩次收到完全相同的 JSON（`event_id`、`action: "print.test"`）和 `Idempotency-Key`。首次應回 2xx 或在寫入後中斷；重送可回 2xx 或 409。
+- `GET /effects/<event_id>`：從實際業務效果讀取本次事件已寫入的筆數，例如 `{"count":1}`；不要用 HTTP 呼叫計數器代替。查詢要能看見剛完成的寫入。
+
+每次探測使用新的 UUID，確認起點是零，看到第一次寫入才重送。結果只適用於這次循序重送，不代表所有故障下都只會執行一次。退出碼：0＝一次效果；1＝觀察到重複效果；2＝輸入、傳輸或觀測不足。只接受 loopback，不跟隨轉址。
+
+**執行條件：** Python 3.11+，無第三方套件。測試：`python -m unittest discover -s tests -v`。
+
+## 效果延遲可見時，用限時觀測
+
+```sh
+python -m redelivery demo --consumer naive --visibility-delay 0.08 --observe-seconds 0.3
+python -m redelivery demo --consumer idempotent --visibility-delay 0.08 --observe-seconds 0.3
+python -m redelivery probe http://127.0.0.1:8080 --observe-seconds 2
+```
+
+前兩個命令仍會分別觀察到 `[0, 1, 2]`（退出 1）和 `[0, 1, 1]`（退出 0）。SQLite 已經提交，但觀測端暫時不呈現新列，用來重現延遲可見的讀取模型；不是拿請求數假裝業務效果。
+
+這次選擇限時觀測，是因為「重送後立刻讀到一筆」可能漏掉稍後才可見的重複效果。第一次投遞後等待指定視窗，**確認第一筆寫入才重送**；第二次投遞後，即使看到一筆也會繼續觀測整個視窗，看到第二筆就提早判定重複。輪詢間隔最多 50 ms，視窗結束再查詢一次，避免漏掉最後一個輪詢間隔。首次寫入在最後查詢仍不可見、查詢失敗或計數倒退都退出 2；首次逾時不重送。
+
+兩個時間選項都接受 0–60 的有限秒數；未指定 `--observe-seconds` 時保留原本的立即觀測。視窗不含 POST 的傳輸等待及最後一次查詢；兩者各有最多 3 秒的 socket timeout，視窗內查詢則以剩餘秒數限制 timeout。這是輪詢與 socket 等待期限，不是整個程序的硬即時截止。`one_effect` 表示這次觀測期間只看見一筆，之後的寫入及短於輪詢間隔的變化不在結果內。實際 HTTP／SQLite 測試涵蓋延遲去重、延遲重複及逾時；另驗證首次逾時只發一筆 POST，以及最後一個輪詢間隔的重複效果會被抓到。
+
+## 接下來
+1. 用 barrier 同時發出兩次投遞，對照交易內唯一約束與先查後寫的競態。
+2. 用可重啟的消費者示範「程序已重啟、去重資料仍在」；把資料庫狀態列為證據。
+
+設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。
