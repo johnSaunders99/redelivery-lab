@@ -5,15 +5,17 @@ import sqlite3
 import threading
 import time
 from contextlib import closing, contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
 @contextmanager
-def consumer(mode, visibility_delay=0):
-    if mode not in {"naive", "idempotent"}:
+def consumer(mode, visibility_delay=0, *, concurrent=False):
+    if mode not in {"naive", "idempotent", "check-then-write"}:
         raise ValueError("unknown consumer mode")
+    if mode == "check-then-write" and not concurrent:
+        raise ValueError("check-then-write requires the concurrent demo")
     if not math.isfinite(visibility_delay) or not 0 <= visibility_delay <= 60:
         raise ValueError("visibility_delay must be finite and between 0 and 60")
     with TemporaryDirectory() as scratch:
@@ -57,18 +59,34 @@ def consumer(mode, visibility_delay=0):
                 except (ValueError, TypeError, KeyError, UnicodeError):
                     self.send_error(400)
                     return
+                if mode == "check-then-write":
+                    # Deliberately split the read and write transactions. Force
+                    # both handlers to see zero before either is allowed to write.
+                    with closing(sqlite3.connect(database)) as db:
+                        exists = db.execute("SELECT COUNT(*) FROM effects WHERE event_id=?", (key,)).fetchone()[0]
+                    if exists:
+                        self.send_response(204)
+                        self.end_headers()
+                        return
+                    try:
+                        self.server.write_barrier.wait()
+                    except threading.BrokenBarrierError:
+                        self.send_error(503)
+                        return
                 with closing(sqlite3.connect(database)) as db, db:
                     db.execute("INSERT INTO effects VALUES (?, ?) ON CONFLICT DO NOTHING",
                                (key, time.monotonic() + visibility_delay))
-                if not self.server.ack_dropped:
+                if not concurrent and not self.server.ack_dropped:
                     self.server.ack_dropped = True
                     self.close_connection = True
                     return
                 self.send_response(204)
                 self.end_headers()
 
-        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server_class = ThreadingHTTPServer if concurrent else HTTPServer
+        with server_class(("127.0.0.1", 0), Handler) as server:
             server.ack_dropped = False
+            server.write_barrier = threading.Barrier(2, timeout=2)
             t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             try:

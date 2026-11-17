@@ -42,6 +42,19 @@ def exchange(address, method, path, body=None, headers=None, timeout=3):
         conn.close()
 
 
+def read_count(address, key, timeout=3):
+    status, data = exchange(address, "GET", "/effects/" + key, timeout=timeout)
+    if status != 200 or len(data) > 65536:
+        raise ProbeError(f"observer must return a small JSON count (HTTP {status})")
+    try:
+        result = json.loads(data)["count"]
+    except (ValueError, KeyError, TypeError, UnicodeError) as exc:
+        raise ProbeError("observer must return JSON: {\"count\": <nonnegative integer>}") from exc
+    if type(result) is not int or result < 0:
+        raise ProbeError("observer count must be a nonnegative integer")
+    return result
+
+
 def probe(url, observe_seconds=0):
     if not math.isfinite(observe_seconds) or not 0 <= observe_seconds <= 60:
         raise ProbeError("observe_seconds must be finite and between 0 and 60")
@@ -51,16 +64,7 @@ def probe(url, observe_seconds=0):
     headers = {"Content-Type": "application/json", "Idempotency-Key": key}
 
     def count(timeout=3):
-        status, data = exchange(address, "GET", "/effects/" + key, timeout=timeout)
-        if status != 200 or len(data) > 65536:
-            raise ProbeError(f"observer must return a small JSON count (HTTP {status})")
-        try:
-            result = json.loads(data)["count"]
-        except (ValueError, KeyError, TypeError, UnicodeError) as exc:
-            raise ProbeError("observer must return JSON: {\"count\": <nonnegative integer>}") from exc
-        if type(result) is not int or result < 0:
-            raise ProbeError("observer count must be a nonnegative integer")
-        return result
+        return read_count(address, key, timeout)
 
     def observe(previous, wait_entire_window):
         # First confirm a write before replaying. After replay, keep watching even

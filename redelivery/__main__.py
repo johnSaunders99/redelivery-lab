@@ -5,6 +5,7 @@ import sys
 
 from .demo import consumer
 from .probe import probe
+from .race import concurrent_probe
 
 
 def main():
@@ -16,6 +17,10 @@ def main():
                       help="delay visibility of committed SQLite rows (seconds, 0..60)")
     target = sub.add_parser("probe", help="exercise your own loopback test consumer")
     target.add_argument("origin", help="e.g. http://127.0.0.1:8080")
+    race_demo = sub.add_parser("race-demo", help="compare check-then-write and a unique constraint under concurrency")
+    race_demo.add_argument("--consumer", choices=("check-then-write", "idempotent"), default="idempotent")
+    race_target = sub.add_parser("race-probe", help="send two simultaneous events to a disposable loopback consumer")
+    race_target.add_argument("origin", help="e.g. http://127.0.0.1:8080")
     for command in (demo, target):
         command.add_argument("--observe-seconds", type=float, default=0,
                              help="bounded polling window after each delivery (0..60; default: immediate)")
@@ -24,8 +29,13 @@ def main():
         if args.command == "demo":
             with consumer(args.consumer, args.visibility_delay) as origin:
                 report = probe(origin, args.observe_seconds)
-        else:
+        elif args.command == "probe":
             report = probe(args.origin, args.observe_seconds)
+        elif args.command == "race-demo":
+            with consumer(args.consumer, concurrent=True) as origin:
+                report = concurrent_probe(origin)
+        else:
+            report = concurrent_probe(args.origin)
     except (ValueError, OSError, http.client.HTTPException) as exc:
         print(f"redelivery-lab: inconclusive: {exc}", file=sys.stderr)
         return 2

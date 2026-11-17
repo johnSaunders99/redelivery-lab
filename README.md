@@ -34,8 +34,18 @@ python -m redelivery probe http://127.0.0.1:8080 --observe-seconds 2
 
 兩個時間選項都接受 0–60 的有限秒數；未指定 `--observe-seconds` 時保留原本的立即觀測。視窗不含 POST 的傳輸等待及最後一次查詢；兩者各有最多 3 秒的 socket timeout，視窗內查詢則以剩餘秒數限制 timeout。這是輪詢與 socket 等待期限，不是整個程序的硬即時截止。`one_effect` 表示這次觀測期間只看見一筆，之後的寫入及短於輪詢間隔的變化不在結果內。實際 HTTP／SQLite 測試涵蓋延遲去重、延遲重複及逾時；另驗證首次逾時只發一筆 POST，以及最後一個輪詢間隔的重複效果會被抓到。
 
+## 同時重送：先查再寫也可能寫出兩筆
+
+```sh
+python -m redelivery race-demo --consumer check-then-write
+python -m redelivery race-demo --consumer idempotent
+```
+
+兩個命令使用真實多執行緒 loopback HTTP 與 SQLite，結果分別為 `effects: [0, 2]`（退出 1）及 `[0, 1]`（退出 0）。這次選擇併發投遞，是因為循序測試通過仍可能漏掉「兩個處理者同時查到不存在」的競態。示範中的 check-then-write 在查詢後設 barrier，讓兩個處理者都確認零筆才寫入；idempotent 則靠交易內的唯一約束，不靠程序鎖。
+
+測自己的測試服務可執行 `python -m redelivery race-probe http://127.0.0.1:8080`，會同時送出兩個完全相同的事件與 Idempotency-Key。端點契約和 loopback 限制同前；兩個請求都應回 2xx 或 409，完成後必須立即查到業務效果。沒有可見效果、傳輸失敗或非預期狀態都退出 2。此模式不遺失 ACK、不輪詢延遲效果，也不自動重試；它與循序／延遲觀測是獨立情境。測試涵蓋真實列數、同時進入兩個 worker、相同 payload／key，以及無效果不能算通過。
+
 ## 接下來
-1. 用 barrier 同時發出兩次投遞，對照交易內唯一約束與先查後寫的競態。
-2. 用可重啟的消費者示範「程序已重啟、去重資料仍在」；把資料庫狀態列為證據。
+1. 用可重啟的消費者示範「程序已重啟、去重資料仍在」；把資料庫狀態列為證據。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。
