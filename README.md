@@ -45,7 +45,20 @@ python -m redelivery race-demo --consumer idempotent
 
 測自己的測試服務可執行 `python -m redelivery race-probe http://127.0.0.1:8080`，會同時送出兩個完全相同的事件與 Idempotency-Key。端點契約和 loopback 限制同前；兩個請求都應回 2xx 或 409，完成後必須立即查到業務效果。沒有可見效果、傳輸失敗或非預期狀態都退出 2。此模式不遺失 ACK、不輪詢延遲效果，也不自動重試；它與循序／延遲觀測是獨立情境。測試涵蓋真實列數、同時進入兩個 worker、相同 payload／key，以及無效果不能算通過。
 
+## 程序重啟後，去重紀錄還在嗎？
+
+```sh
+python -m redelivery restart-demo --consumer naive
+python -m redelivery restart-demo --consumer idempotent
+```
+
+此模式先啟動一個真正的子程序，寫入後遺失 ACK，停止並等待它結束，再啟動第二個子程序，對**同一份 SQLite** 重送完全相同的事件。兩個 worker 各自首次投遞都會遺失 ACK；以 HTTP 的實際效果計數及程序停止後重新開啟資料庫的列數判斷，不把 ACK 當效果。
+
+預期 naive 的 `effects` 為 `[0, 1, 2]`、`persisted_counts` 為 `[1, 2]`、退出 1；idempotent 則為 `[0, 1, 1]`、`[1, 1]`、退出 0。報告另列兩次程序 PID 與重啟次數。選擇這項改進，是為了把「記憶體內去重」與「程序結束後仍有唯一約束」區分開；既有服務與資料不會被重啟或刪除，全部程序及暫存資料庫都由本次 demo 建立。
+
+worker 啟動等候上限 5 秒。關閉時只終止本 demo 擁有的子程序，等待最多 3 秒，必要時再強制結束並回收。啟動失敗、寫入不可見或持久化列數不一致都退出 2。測試包含真實 HTTP／SQLite／子程序，以及 worker 在啟動前退出時會回報失敗並完成回收。
+
 ## 接下來
-1. 用可重啟的消費者示範「程序已重啟、去重資料仍在」；把資料庫狀態列為證據。
+1. 示範去重表與業務效果分開提交時的崩潰窗口，以故障注入和實際列數對照同一交易的寫法。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

@@ -6,6 +6,7 @@ import sys
 from .demo import consumer
 from .probe import probe
 from .race import concurrent_probe
+from .restart import restart_demo
 
 
 def main():
@@ -21,6 +22,8 @@ def main():
     race_demo.add_argument("--consumer", choices=("check-then-write", "idempotent"), default="idempotent")
     race_target = sub.add_parser("race-probe", help="send two simultaneous events to a disposable loopback consumer")
     race_target.add_argument("origin", help="e.g. http://127.0.0.1:8080")
+    restart = sub.add_parser("restart-demo", help="replay after a real worker process restart with durable SQLite")
+    restart.add_argument("--consumer", choices=("naive", "idempotent"), default="idempotent")
     for command in (demo, target):
         command.add_argument("--observe-seconds", type=float, default=0,
                              help="bounded polling window after each delivery (0..60; default: immediate)")
@@ -34,6 +37,8 @@ def main():
         elif args.command == "race-demo":
             with consumer(args.consumer, concurrent=True) as origin:
                 report = concurrent_probe(origin)
+        elif args.command == "restart-demo":
+            report = restart_demo(args.consumer)
         else:
             report = concurrent_probe(args.origin)
     except (ValueError, OSError, http.client.HTTPException) as exc:
