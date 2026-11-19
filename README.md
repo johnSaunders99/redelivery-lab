@@ -58,7 +58,23 @@ python -m redelivery restart-demo --consumer idempotent
 
 worker 啟動等候上限 5 秒。關閉時只終止本 demo 擁有的子程序，等待最多 3 秒，必要時再強制結束並回收。啟動失敗、寫入不可見或持久化列數不一致都退出 2。測試包含真實 HTTP／SQLite／子程序，以及 worker 在啟動前退出時會回報失敗並完成回收。
 
+## 去重與業務效果分開提交，會在哪裡丟失或重複？
+
+```sh
+python -m redelivery transaction-demo --strategy marker-first
+python -m redelivery transaction-demo --strategy effect-first
+python -m redelivery transaction-demo --strategy atomic
+```
+
+選擇交易崩潰窗口，是因為「有去重表」仍不足以說明效果是否會丟失。這個獨立 SQLite 情境啟動真正 worker，在指定提交點以 exit 17 結束程序，再用另一個 worker 重送相同事件；每次程序結束後重新開啟資料庫，直接查 inbox／effects 的持久化列數。
+
+- marker-first：去重標記先提交、效果尚未寫入就崩潰；重送被標記擋下，effects `[0, 0, 0]`、lost_effect，退出 1。
+- effect-first：效果先提交、標記尚未寫入就崩潰；重送再次寫入，effects `[0, 1, 2]`、duplicate_effects，退出 1。
+- atomic：標記與效果在同一交易提交後崩潰；重送看到標記，effects `[0, 1, 1]`、one_effect，退出 0。
+
+報告另列 markers 與 worker_exits（預期 `[17, 0]`）。不預期的程序退出或 5 秒 worker 逾時都退出 2，不當成注入成功。本情境不啟動 HTTP，也不連訊息服務；只使用本次建立的暫存資料庫，與既有循序、併發及 HTTP 重啟範例分開。它驗證指定提交點，不涵蓋斷電或所有並行故障。測試包含三種真實程序／SQLite 結果及未預期退出、逾時不能通過。
+
 ## 接下來
-1. 示範去重表與業務效果分開提交時的崩潰窗口，以故障注入和實際列數對照同一交易的寫法。
+1. 對 atomic 模式增加交易提交前的故障點，驗證 SQLite 回滾後重送仍恰好產生一筆效果。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

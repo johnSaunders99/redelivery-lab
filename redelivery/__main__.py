@@ -1,12 +1,14 @@
 import argparse
 import http.client
 import json
+import sqlite3
 import sys
 
 from .demo import consumer
 from .probe import probe
 from .race import concurrent_probe
 from .restart import restart_demo
+from .transactions import STRATEGIES, transaction_demo
 
 
 def main():
@@ -24,6 +26,8 @@ def main():
     race_target.add_argument("origin", help="e.g. http://127.0.0.1:8080")
     restart = sub.add_parser("restart-demo", help="replay after a real worker process restart with durable SQLite")
     restart.add_argument("--consumer", choices=("naive", "idempotent"), default="idempotent")
+    transactions = sub.add_parser("transaction-demo", help="inject a process exit between deduplication and effect commits")
+    transactions.add_argument("--strategy", choices=STRATEGIES, default="atomic")
     for command in (demo, target):
         command.add_argument("--observe-seconds", type=float, default=0,
                              help="bounded polling window after each delivery (0..60; default: immediate)")
@@ -39,9 +43,11 @@ def main():
                 report = concurrent_probe(origin)
         elif args.command == "restart-demo":
             report = restart_demo(args.consumer)
+        elif args.command == "transaction-demo":
+            report = transaction_demo(args.strategy)
         else:
             report = concurrent_probe(args.origin)
-    except (ValueError, OSError, http.client.HTTPException) as exc:
+    except (ValueError, OSError, http.client.HTTPException, sqlite3.Error) as exc:
         print(f"redelivery-lab: inconclusive: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(report))
