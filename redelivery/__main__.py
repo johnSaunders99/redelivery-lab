@@ -28,6 +28,8 @@ def main():
     restart.add_argument("--consumer", choices=("naive", "idempotent"), default="idempotent")
     transactions = sub.add_parser("transaction-demo", help="inject a process exit between deduplication and effect commits")
     transactions.add_argument("--strategy", choices=STRATEGIES, default="atomic")
+    transactions.add_argument("--before-commit", action="store_true",
+                              help="with atomic, stop after both writes but before commit")
     for command in (demo, target):
         command.add_argument("--observe-seconds", type=float, default=0,
                              help="bounded polling window after each delivery (0..60; default: immediate)")
@@ -44,7 +46,7 @@ def main():
         elif args.command == "restart-demo":
             report = restart_demo(args.consumer)
         elif args.command == "transaction-demo":
-            report = transaction_demo(args.strategy)
+            report = transaction_demo(args.strategy, before_commit=args.before_commit)
         else:
             report = concurrent_probe(args.origin)
     except (ValueError, OSError, http.client.HTTPException, sqlite3.Error) as exc:

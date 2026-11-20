@@ -74,7 +74,15 @@ python -m redelivery transaction-demo --strategy atomic
 
 報告另列 markers 與 worker_exits（預期 `[17, 0]`）。不預期的程序退出或 5 秒 worker 逾時都退出 2，不當成注入成功。本情境不啟動 HTTP，也不連訊息服務；只使用本次建立的暫存資料庫，與既有循序、併發及 HTTP 重啟範例分開。它驗證指定提交點，不涵蓋斷電或所有並行故障。測試包含三種真實程序／SQLite 結果及未預期退出、逾時不能通過。
 
+### 如果在提交前就中斷？
+
+```sh
+python -m redelivery transaction-demo --strategy atomic --before-commit
+```
+
+兩筆 INSERT 都執行後、COMMIT 前直接結束子程序。重開資料庫時兩張表都應為 0 筆，重送後才各有 1 筆；報告中的 `effects` 與 `markers` 都應為 `[0, 0, 1]`（初始、崩潰後、重送後）。若有任何資料列在重送前已持久化，範例退出 2，不宣告已驗證回滾。不加旗標仍測提交後中斷，此時兩張表的列數皆為 `[0, 1, 1]`。
+
 ## 接下來
-1. 對 atomic 模式增加交易提交前的故障點，驗證 SQLite 回滾後重送仍恰好產生一筆效果。
+加入「同樣事件 ID、不同內容」的驗證情境；用兩筆不同的合成 payload 確認拒絕覆寫，且原業務效果仍只有一筆。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。
