@@ -5,6 +5,7 @@ import sqlite3
 import sys
 
 from .demo import consumer
+from .payload import payload_demo
 from .probe import probe
 from .race import concurrent_probe
 from .restart import restart_demo
@@ -30,6 +31,7 @@ def main():
     transactions.add_argument("--strategy", choices=STRATEGIES, default="atomic")
     transactions.add_argument("--before-commit", action="store_true",
                               help="with atomic, stop after both writes but before commit")
+    sub.add_parser("payload-demo", help="replay the same event ID with identical and changed bytes")
     for command in (demo, target):
         command.add_argument("--observe-seconds", type=float, default=0,
                              help="bounded polling window after each delivery (0..60; default: immediate)")
@@ -47,6 +49,8 @@ def main():
             report = restart_demo(args.consumer)
         elif args.command == "transaction-demo":
             report = transaction_demo(args.strategy, before_commit=args.before_commit)
+        elif args.command == "payload-demo":
+            report = payload_demo()
         else:
             report = concurrent_probe(args.origin)
     except (ValueError, OSError, http.client.HTTPException, sqlite3.Error) as exc:

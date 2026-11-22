@@ -82,7 +82,15 @@ python -m redelivery transaction-demo --strategy atomic --before-commit
 
 兩筆 INSERT 都執行後、COMMIT 前直接結束子程序。重開資料庫時兩張表都應為 0 筆，重送後才各有 1 筆；報告中的 `effects` 與 `markers` 都應為 `[0, 0, 1]`（初始、崩潰後、重送後）。若有任何資料列在重送前已持久化，範例退出 2，不宣告已驗證回滾。不加旗標仍測提交後中斷，此時兩張表的列數皆為 `[0, 1, 1]`。
 
+## 分辨真正重送與事件 ID 誤用
+
+```sh
+python -m redelivery payload-demo
+```
+
+範例用同一個事件 ID 依序提交「印 1 份」、「印 1 份」和「印 2 份」。SQLite 寫入的判定依序是 `inserted`、`replayed`、`payload_mismatch`，查回的任務列數是 `[0, 1, 1, 1]`，原本的 `{"copies":1}` 不變。相同 ID 的比對採原始位元組，不會把含不同空白的 JSON 視為相同。這是獨立的 SQLite 範例，不改變原本 HTTP 示範的行為，也不呼叫印表機。
+
 ## 接下來
-加入「同樣事件 ID、不同內容」的驗證情境；用兩筆不同的合成 payload 確認拒絕覆寫，且原業務效果仍只有一筆。
+讓不同內容的兩個提交者同時競爭同一 ID，驗證只有一個成功寫入，且保存的是勝出者的內容。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

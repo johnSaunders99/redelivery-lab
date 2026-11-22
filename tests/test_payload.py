@@ -1,0 +1,44 @@
+import json
+import sqlite3
+import subprocess
+import sys
+import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from redelivery.payload import initialize, submit
+
+
+class PayloadIdentity(unittest.TestCase):
+    def test_cli_proves_changed_payload_is_rejected_and_original_is_preserved(self):
+        run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo"],
+                             text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["decisions"], ["inserted", "replayed", "payload_mismatch"])
+        self.assertEqual(result["effects"], [0, 1, 1, 1])
+        self.assertEqual(result["stored_payload"], '{"copies":1}')
+        self.assertEqual(result["verdict"], "one_effect")
+
+    def test_conflict_is_key_scoped_and_compares_exact_bytes(self):
+        with TemporaryDirectory() as tmp:
+            database = Path(tmp) / "jobs.db"
+            initialize(database)
+            first, reformatted = b'{"copies":1}', b'{ "copies": 1 }'
+            self.assertEqual(submit(database, "a", first), "inserted")
+            self.assertEqual(submit(database, "a", reformatted), "payload_mismatch")
+            self.assertEqual(submit(database, "a", first), "replayed")
+            self.assertEqual(submit(database, "b", first), "inserted")
+            with closing(sqlite3.connect(database)) as db:
+                self.assertEqual(db.execute("SELECT * FROM jobs ORDER BY event_id").fetchall(),
+                                 [("a", first), ("b", first)])
+
+    def test_missing_identity_cannot_insert_a_job(self):
+        with TemporaryDirectory() as tmp:
+            database = Path(tmp) / "jobs.db"
+            initialize(database)
+            with self.assertRaises(sqlite3.IntegrityError):
+                submit(database, None, b'{"copies":1}')
+            with closing(sqlite3.connect(database)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
