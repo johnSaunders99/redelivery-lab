@@ -11,6 +11,19 @@ from redelivery.payload import initialize, submit
 
 
 class PayloadIdentity(unittest.TestCase):
+    def test_concurrent_payloads_store_only_the_inserted_content(self):
+        run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--concurrent"],
+                             text=True, capture_output=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["mode"], "payload_identity_concurrent")
+        by_decision = {attempt["decision"]: attempt["payload"] for attempt in report["attempts"]}
+        self.assertEqual(set(by_decision), {"inserted", "payload_mismatch"})
+        self.assertEqual({json.loads(value)["copies"] for value in by_decision.values()}, {1, 2})
+        self.assertEqual(report["stored_payload"], by_decision["inserted"])
+        self.assertEqual(report["effects"], [0, 1])
+        self.assertEqual(report["verdict"], "one_effect")
+
     def test_cli_proves_changed_payload_is_rejected_and_original_is_preserved(self):
         run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo"],
                              text=True, capture_output=True, timeout=10)

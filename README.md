@@ -90,7 +90,15 @@ python -m redelivery payload-demo
 
 範例用同一個事件 ID 依序提交「印 1 份」、「印 1 份」和「印 2 份」。SQLite 寫入的判定依序是 `inserted`、`replayed`、`payload_mismatch`，查回的任務列數是 `[0, 1, 1, 1]`，原本的 `{"copies":1}` 不變。相同 ID 的比對採原始位元組，不會把含不同空白的 JSON 視為相同。這是獨立的 SQLite 範例，不改變原本 HTTP 示範的行為，也不呼叫印表機。
 
+### 不同內容同時使用同一個事件 ID
+
+```sh
+python -m redelivery payload-demo --concurrent
+```
+
+兩個執行緒以獨立 SQLite 連線同時起跑，分別提交「印 1 份」與「印 2 份」。哪個先寫入不固定；報告依提交清單排列，不代表交易先後。預期各有一筆 `inserted` 和 `payload_mismatch`，再以另一個連線查得 `effects` 為 `[0, 1]`，且 `stored_payload` 必須與勝出者一致。只使用本次建立的暫存資料庫，不呼叫 HTTP、訊息服務或印表機。
+
 ## 接下來
-讓不同內容的兩個提交者同時競爭同一 ID，驗證只有一個成功寫入，且保存的是勝出者的內容。
+改讓兩個提交者以相同內容競爭同一 ID，驗證回報一筆 `inserted`、一筆 `replayed`，而 SQLite 仍只存一筆。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。
