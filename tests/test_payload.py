@@ -24,6 +24,25 @@ class PayloadIdentity(unittest.TestCase):
         self.assertEqual(report["effects"], [0, 1])
         self.assertEqual(report["verdict"], "one_effect")
 
+    def test_concurrent_identical_payload_is_replayed_without_second_write(self):
+        run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--concurrent", "--same-payload"],
+                             text=True, capture_output=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["mode"], "payload_identity_concurrent")
+        self.assertCountEqual([attempt["decision"] for attempt in report["attempts"]], ["inserted", "replayed"])
+        self.assertEqual([attempt["payload"] for attempt in report["attempts"]], [report["stored_payload"]] * 2)
+        self.assertEqual(json.loads(report["stored_payload"]), {"copies": 1})
+        self.assertEqual(report["effects"], [0, 1])
+        self.assertEqual(report["verdict"], "one_effect")
+
+    def test_same_payload_flag_requires_concurrent_mode(self):
+        run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--same-payload"],
+                             text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("--same-payload requires --concurrent", run.stderr)
+
     def test_cli_proves_changed_payload_is_rejected_and_original_is_preserved(self):
         run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo"],
                              text=True, capture_output=True, timeout=10)

@@ -56,9 +56,10 @@ def payload_demo():
             "verdict": "one_effect" if passed else "payload_contract_failed"}
 
 
-def concurrent_payload_demo():
+def concurrent_payload_demo(*, same_payload=False):
     gate = Barrier(2, timeout=5)
-    payloads = (ORIGINAL, CHANGED)
+    payloads = (ORIGINAL, ORIGINAL if same_payload else CHANGED)
+    expected_second = "replayed" if same_payload else "payload_mismatch"
     with TemporaryDirectory() as tmp:
         database = Path(tmp) / "jobs.db"
         initialize(database)
@@ -77,7 +78,7 @@ def concurrent_payload_demo():
     winner = [payload for payload, decision in zip(payloads, decisions) if decision == "inserted"]
     passed = (
         not before
-        and sorted(decisions) == ["inserted", "payload_mismatch"]
+        and sorted(decisions) == ["inserted", expected_second]
         and after == winner and len(after) == 1
     )
     return {
