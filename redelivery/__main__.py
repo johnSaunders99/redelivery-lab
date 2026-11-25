@@ -5,7 +5,7 @@ import sqlite3
 import sys
 
 from .demo import consumer
-from .payload import concurrent_payload_demo, payload_demo
+from .payload import concurrent_distinct_events_demo, concurrent_payload_demo, payload_demo
 from .probe import probe
 from .race import concurrent_probe
 from .restart import restart_demo
@@ -33,14 +33,20 @@ def main():
                               help="with atomic, stop after both writes but before commit")
     payload = sub.add_parser("payload-demo", help="replay the same event ID with identical and changed bytes")
     payload.add_argument("--concurrent", action="store_true", help="race two submissions for one event ID")
-    payload.add_argument("--same-payload", action="store_true",
+    variant = payload.add_mutually_exclusive_group()
+    variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
+    variant.add_argument("--different-event-ids", action="store_true",
+                         help="submit identical bytes with two distinct IDs in the concurrent demo")
     for command in (demo, target):
         command.add_argument("--observe-seconds", type=float, default=0,
                              help="bounded polling window after each delivery (0..60; default: immediate)")
     args = parser.parse_args()
     if args.command == "payload-demo" and args.same_payload and not args.concurrent:
         payload.error("--same-payload requires --concurrent")
+    if args.command == "payload-demo" and args.different_event_ids and not args.concurrent:
+        payload.error("--different-event-ids requires --concurrent")
+    expected = "one_effect"
     try:
         if args.command == "demo":
             with consumer(args.consumer, args.visibility_delay) as origin:
@@ -55,14 +61,18 @@ def main():
         elif args.command == "transaction-demo":
             report = transaction_demo(args.strategy, before_commit=args.before_commit)
         elif args.command == "payload-demo":
-            report = concurrent_payload_demo(same_payload=args.same_payload) if args.concurrent else payload_demo()
+            if args.different_event_ids:
+                report = concurrent_distinct_events_demo()
+                expected = "two_effects"
+            else:
+                report = concurrent_payload_demo(same_payload=args.same_payload) if args.concurrent else payload_demo()
         else:
             report = concurrent_probe(args.origin)
     except (ValueError, OSError, http.client.HTTPException, sqlite3.Error) as exc:
         print(f"redelivery-lab: inconclusive: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(report))
-    return 0 if report["verdict"] == "one_effect" else 1
+    return 0 if report["verdict"] == expected else 1
 
 
 if __name__ == "__main__":

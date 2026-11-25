@@ -36,6 +36,27 @@ class PayloadIdentity(unittest.TestCase):
         self.assertEqual(report["effects"], [0, 1])
         self.assertEqual(report["verdict"], "one_effect")
 
+    def test_concurrent_identical_bytes_with_distinct_ids_store_two_jobs(self):
+        run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--concurrent",
+                              "--different-event-ids"], text=True, capture_output=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["mode"], "payload_identity_distinct_events")
+        self.assertEqual([x["decision"] for x in report["attempts"]], ["inserted", "inserted"])
+        self.assertEqual(report["effects"], [0, 2])
+        self.assertEqual(report["stored_jobs"], [
+            {"event_id": event, "payload": '{"copies":1}'} for event in ("print-1", "print-2")
+        ])
+        self.assertEqual(report["verdict"], "two_effects")
+
+    def test_distinct_id_variant_requires_concurrency_and_is_mutually_exclusive(self):
+        for flags in (("--different-event-ids",), ("--different-event-ids", "--same-payload", "--concurrent")):
+            with self.subTest(flags=flags):
+                run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", *flags],
+                                     text=True, capture_output=True, timeout=10)
+                self.assertEqual(run.returncode, 2)
+                self.assertEqual(run.stdout, "")
+
     def test_same_payload_flag_requires_concurrent_mode(self):
         run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--same-payload"],
                              text=True, capture_output=True, timeout=10)

@@ -56,8 +56,21 @@ def payload_demo():
             "verdict": "one_effect" if passed else "payload_contract_failed"}
 
 
-def concurrent_payload_demo(*, same_payload=False):
+def _submit_concurrently(database, submissions):
     gate = Barrier(2, timeout=5)
+
+    def compete(submission):
+        gate.wait()
+        return submit(database, *submission)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(compete, submissions))
+    except BrokenBarrierError as error:
+        raise ValueError("concurrent payload start barrier timed out") from error
+
+
+def concurrent_payload_demo(*, same_payload=False):
     payloads = (ORIGINAL, ORIGINAL if same_payload else CHANGED)
     expected_second = "replayed" if same_payload else "payload_mismatch"
     with TemporaryDirectory() as tmp:
@@ -65,15 +78,7 @@ def concurrent_payload_demo(*, same_payload=False):
         initialize(database)
         before = stored_payloads(database, EVENT_ID)
 
-        def compete(payload):
-            gate.wait()
-            return submit(database, EVENT_ID, payload)
-
-        try:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                decisions = list(pool.map(compete, payloads))
-        except BrokenBarrierError as error:
-            raise ValueError("concurrent payload start barrier timed out") from error
+        decisions = _submit_concurrently(database, [(EVENT_ID, payload) for payload in payloads])
         after = stored_payloads(database, EVENT_ID)
     winner = [payload for payload, decision in zip(payloads, decisions) if decision == "inserted"]
     passed = (
@@ -88,4 +93,28 @@ def concurrent_payload_demo(*, same_payload=False):
         "effects": [len(before), len(after)],
         "stored_payload": after[0].decode("utf-8") if len(after) == 1 else None,
         "verdict": "one_effect" if passed else "payload_contract_failed",
+    }
+
+
+def _stored_jobs(database):
+    with closing(sqlite3.connect(database)) as db:
+        return db.execute("SELECT event_id, payload FROM jobs ORDER BY event_id").fetchall()
+
+
+def concurrent_distinct_events_demo():
+    submissions = [("print-1", ORIGINAL), ("print-2", ORIGINAL)]
+    with TemporaryDirectory() as tmp:
+        database = Path(tmp) / "jobs.db"
+        initialize(database)
+        before = _stored_jobs(database)
+        decisions = _submit_concurrently(database, submissions)
+        after = _stored_jobs(database)
+    passed = not before and decisions == ["inserted", "inserted"] and after == submissions
+    return {
+        "mode": "payload_identity_distinct_events",
+        "attempts": [{"event_id": event_id, "payload": payload.decode("utf-8"), "decision": decision}
+                     for (event_id, payload), decision in zip(submissions, decisions)],
+        "effects": [len(before), len(after)],
+        "stored_jobs": [{"event_id": event_id, "payload": payload.decode("utf-8")} for event_id, payload in after],
+        "verdict": "two_effects" if passed else "payload_contract_failed",
     }
