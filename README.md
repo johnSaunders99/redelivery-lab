@@ -114,7 +114,15 @@ python -m redelivery payload-demo --concurrent --different-event-ids
 
 這次仍提交兩份相同的 `{"copies":1}`，但事件 ID 分別是 `print-1`、`print-2`。兩者都應為 `inserted`；另開 SQLite 連線查到兩個 ID 各一筆，`effects` 為 `[0, 2]`、判定 `two_effects`，此情境退出 0。兩筆是必要業務效果，不是重複寫入。此選項與 `--same-payload` 互斥；後者專門示範相同 ID 的重送。
 
+### 程序重啟後，同一 ID 仍不能換內容
+
+```sh
+python -m redelivery payload-demo --restart
+```
+
+第一個程序用固定事件 ID 寫入合成內容 `{"copies":1}` 後結束；第二個程序打開同一個暫存 SQLite 檔案，改送 `{"copies":2}` 後結束。兩次都由控制程序重新開啟資料庫核對筆數與內容。預期 `inserted`、`payload_mismatch`，列數 `[0, 1, 1]`，兩次讀回都保留原始位元組；這表示範例通過（退出 0）。任一子程序失敗或逾時屬於無法驗證（退出 2），不會誤算為內容衝突。此模式不啟動 HTTP 服務，也不與 `--concurrent` 混用。
+
 ## 接下來
-換成跨程序重送同一 ID、不同內容；核對重啟後仍回報內容衝突，原始位元組和列數都不變。
+拒絕改內容後再由第三個程序送回原始內容；驗證判為重送、資料庫仍只有原本一筆。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

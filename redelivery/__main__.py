@@ -6,6 +6,7 @@ import sys
 
 from .demo import consumer
 from .payload import concurrent_distinct_events_demo, concurrent_payload_demo, payload_demo
+from .payload_restart import payload_restart_demo
 from .probe import probe
 from .race import concurrent_probe
 from .restart import restart_demo
@@ -32,7 +33,9 @@ def main():
     transactions.add_argument("--before-commit", action="store_true",
                               help="with atomic, stop after both writes but before commit")
     payload = sub.add_parser("payload-demo", help="replay the same event ID with identical and changed bytes")
-    payload.add_argument("--concurrent", action="store_true", help="race two submissions for one event ID")
+    execution = payload.add_mutually_exclusive_group()
+    execution.add_argument("--concurrent", action="store_true", help="race two submissions")
+    execution.add_argument("--restart", action="store_true", help="reject changed bytes in a second worker process")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
@@ -61,7 +64,9 @@ def main():
         elif args.command == "transaction-demo":
             report = transaction_demo(args.strategy, before_commit=args.before_commit)
         elif args.command == "payload-demo":
-            if args.different_event_ids:
+            if args.restart:
+                report = payload_restart_demo()
+            elif args.different_event_ids:
                 report = concurrent_distinct_events_demo()
                 expected = "two_effects"
             else:

@@ -6,11 +6,40 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from redelivery.payload import initialize, submit
+from redelivery.payload_restart import _run_worker
 
 
 class PayloadIdentity(unittest.TestCase):
+    def test_payload_restart_preserves_original_bytes_in_actual_sqlite(self):
+        result = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--restart"],
+                                text=True, capture_output=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["mode"], "payload_identity_restart")
+        self.assertEqual(report["effects"], [0, 1, 1])
+        self.assertEqual(report["persisted_counts"], [1, 1])
+        self.assertEqual(report["decisions"], ["inserted", "payload_mismatch"])
+        self.assertEqual(report["stored_payloads"], ['{"copies":1}', '{"copies":1}'])
+        self.assertEqual(report["verdict"], "one_effect")
+
+    def test_payload_restart_does_not_treat_worker_failure_as_rejection(self):
+        with patch("redelivery.payload_restart.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 1, stdout='{"decision":"payload_mismatch"}')):
+            with self.assertRaisesRegex(ValueError, "worker exited with code 1"):
+                _run_worker("not-opened.db", "changed")
+        with patch("redelivery.payload_restart.subprocess.run", side_effect=subprocess.TimeoutExpired([], 10)):
+            with self.assertRaisesRegex(ValueError, "did not finish"):
+                _run_worker("not-opened.db", "changed")
+        for flags in (("--concurrent",), ("--same-payload",), ("--different-event-ids",)):
+            with self.subTest(flags=flags):
+                run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--restart", *flags],
+                                     text=True, capture_output=True, timeout=10)
+                self.assertEqual(run.returncode, 2)
+                self.assertEqual(run.stdout, "")
+
     def test_concurrent_payloads_store_only_the_inserted_content(self):
         run = subprocess.run([sys.executable, "-m", "redelivery", "payload-demo", "--concurrent"],
                              text=True, capture_output=True, timeout=15)

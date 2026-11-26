@@ -1,0 +1,54 @@
+"""Reopen the same durable payload store in two independent child processes."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .payload import CHANGED, EVENT_ID, ORIGINAL, initialize, stored_payloads, submit
+
+PAYLOADS = {"original": ORIGINAL, "changed": CHANGED}
+
+
+def _run_worker(database, variant):
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "redelivery.payload_restart", "--worker", str(database), variant],
+            capture_output=True, encoding="utf-8", timeout=10,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("payload worker did not finish within 10 seconds") from error
+    if result.returncode != 0:
+        raise ValueError(f"payload worker exited with code {result.returncode}")
+    data = json.loads(result.stdout)
+    if not isinstance(data, dict) or data.get("decision") not in ("inserted", "replayed", "payload_mismatch"):
+        raise ValueError("invalid payload worker report")
+    return data["decision"]
+
+
+def payload_restart_demo():
+    decisions, persisted_counts, observations = [], [], []
+    with TemporaryDirectory() as tmp:
+        database = Path(tmp) / "payload.db"
+        initialize(database)
+        initial = len(stored_payloads(database, EVENT_ID))
+        for variant in ("original", "changed"):
+            decisions.append(_run_worker(database, variant))
+            # The child has exited before the parent opens a fresh SQLite connection.
+            rows = stored_payloads(database, EVENT_ID)
+            persisted_counts.append(len(rows))
+            observations.append(rows[0] if len(rows) == 1 else None)
+    effects = [initial, *persisted_counts]
+    passed = effects == [0, 1, 1] and decisions == ["inserted", "payload_mismatch"] and observations == [ORIGINAL, ORIGINAL]
+    return {
+        "mode": "payload_identity_restart", "event_id": EVENT_ID,
+        "decisions": decisions, "effects": effects, "persisted_counts": persisted_counts,
+        "stored_payloads": [value.decode("utf-8") if value is not None else None for value in observations],
+        "verdict": "one_effect" if passed else "payload_contract_failed",
+    }
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4 or sys.argv[1] != "--worker" or sys.argv[3] not in PAYLOADS:
+        raise SystemExit("This module is an internal payload-demo restart worker.")
+    print(json.dumps({"decision": submit(Path(sys.argv[2]), EVENT_ID, PAYLOADS[sys.argv[3]])}))
