@@ -25,6 +25,25 @@ class PayloadIdentity(unittest.TestCase):
         self.assertEqual(report["stored_payloads"], ['{"copies":1}', '{"copies":1}'])
         self.assertEqual(report["verdict"], "one_effect")
 
+    def test_payload_restart_accepts_the_original_after_rejecting_a_changed_payload(self):
+        command = [sys.executable, "-m", "redelivery", "payload-demo"]
+        result = subprocess.run([*command, "--restart", "--confirm-original-replay"],
+                                text=True, capture_output=True, timeout=35)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["mode"], "payload_identity_restart")
+        self.assertEqual(report["decisions"], ["inserted", "payload_mismatch", "replayed"])
+        self.assertEqual(report["effects"], [0, 1, 1, 1])
+        self.assertEqual(report["persisted_counts"], [1, 1, 1])
+        self.assertEqual(report["stored_payloads"], ['{"copies":1}'] * 3)
+        self.assertEqual(report["verdict"], "one_effect")
+        for flags in ([], ["--concurrent"]):
+            with self.subTest(flags=flags):
+                invalid = subprocess.run([*command, *flags, "--confirm-original-replay"],
+                                         text=True, capture_output=True, timeout=10)
+                self.assertEqual(invalid.returncode, 2)
+                self.assertEqual(invalid.stdout, "")
+
     def test_payload_restart_does_not_treat_worker_failure_as_rejection(self):
         with patch("redelivery.payload_restart.subprocess.run",
                    return_value=subprocess.CompletedProcess([], 1, stdout='{"decision":"payload_mismatch"}')):

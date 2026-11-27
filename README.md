@@ -122,7 +122,15 @@ python -m redelivery payload-demo --restart
 
 第一個程序用固定事件 ID 寫入合成內容 `{"copies":1}` 後結束；第二個程序打開同一個暫存 SQLite 檔案，改送 `{"copies":2}` 後結束。兩次都由控制程序重新開啟資料庫核對筆數與內容。預期 `inserted`、`payload_mismatch`，列數 `[0, 1, 1]`，兩次讀回都保留原始位元組；這表示範例通過（退出 0）。任一子程序失敗或逾時屬於無法驗證（退出 2），不會誤算為內容衝突。此模式不啟動 HTTP 服務，也不與 `--concurrent` 混用。
 
+### 拒絕不同內容後，真正重送仍可通過
+
+```sh
+python -m redelivery payload-demo --restart --confirm-original-replay
+```
+
+第三個獨立程序用原本的事件 ID 與原始位元組再次投遞。預期依序為 `inserted`、`payload_mismatch`、`replayed`；控制程序重新開啟 SQLite 驗證三次讀回都是原始內容、列數為 `[0, 1, 1, 1]`。不加 `--confirm-original-replay` 時，仍執行原本的兩程序情境。
+
 ## 接下來
-拒絕改內容後再由第三個程序送回原始內容；驗證判為重送、資料庫仍只有原本一筆。
+讓寫入程序提交後、回報前退出；核對後續程序仍能辨別不同內容與真正重送，且不增加資料列。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

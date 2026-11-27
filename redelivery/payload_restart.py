@@ -1,4 +1,4 @@
-"""Reopen the same durable payload store in two independent child processes."""
+"""Reopen the same durable payload store in independent child processes."""
 import json
 import subprocess
 import sys
@@ -26,20 +26,26 @@ def _run_worker(database, variant):
     return data["decision"]
 
 
-def payload_restart_demo():
+def payload_restart_demo(*, confirm_original_replay=False):
+    variants = ["original", "changed"]
+    expected = ["inserted", "payload_mismatch"]
+    if confirm_original_replay:
+        variants.append("original")
+        expected.append("replayed")
     decisions, persisted_counts, observations = [], [], []
     with TemporaryDirectory() as tmp:
         database = Path(tmp) / "payload.db"
         initialize(database)
         initial = len(stored_payloads(database, EVENT_ID))
-        for variant in ("original", "changed"):
+        for variant in variants:
             decisions.append(_run_worker(database, variant))
             # The child has exited before the parent opens a fresh SQLite connection.
             rows = stored_payloads(database, EVENT_ID)
             persisted_counts.append(len(rows))
             observations.append(rows[0] if len(rows) == 1 else None)
     effects = [initial, *persisted_counts]
-    passed = effects == [0, 1, 1] and decisions == ["inserted", "payload_mismatch"] and observations == [ORIGINAL, ORIGINAL]
+    passed = (initial == 0 and persisted_counts == [1] * len(variants) and decisions == expected
+              and observations == [ORIGINAL] * len(variants))
     return {
         "mode": "payload_identity_restart", "event_id": EVENT_ID,
         "decisions": decisions, "effects": effects, "persisted_counts": persisted_counts,
