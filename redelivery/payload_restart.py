@@ -1,5 +1,6 @@
 """Reopen the same durable payload store in independent child processes."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,8 @@ from tempfile import TemporaryDirectory
 from .payload import CHANGED, EVENT_ID, ORIGINAL, initialize, stored_payloads, submit
 
 PAYLOADS = {"original": ORIGINAL, "changed": CHANGED}
+UNACKED_VARIANT = "original-unacked"
+UNACKED_EXIT = 17
 
 
 def _run_worker(database, variant):
@@ -18,6 +21,10 @@ def _run_worker(database, variant):
         )
     except subprocess.TimeoutExpired as error:
         raise ValueError("payload worker did not finish within 10 seconds") from error
+    if variant == UNACKED_VARIANT:
+        if result.returncode != UNACKED_EXIT or result.stdout:
+            raise ValueError("payload worker did not exit at the injected post-commit point without a report")
+        return "ack_unavailable"
     if result.returncode != 0:
         raise ValueError(f"payload worker exited with code {result.returncode}")
     data = json.loads(result.stdout)
@@ -26,10 +33,10 @@ def _run_worker(database, variant):
     return data["decision"]
 
 
-def payload_restart_demo(*, confirm_original_replay=False):
-    variants = ["original", "changed"]
-    expected = ["inserted", "payload_mismatch"]
-    if confirm_original_replay:
+def payload_restart_demo(*, confirm_original_replay=False, lose_first_ack=False):
+    variants = [UNACKED_VARIANT if lose_first_ack else "original", "changed"]
+    expected = ["ack_unavailable" if lose_first_ack else "inserted", "payload_mismatch"]
+    if confirm_original_replay or lose_first_ack:
         variants.append("original")
         expected.append("replayed")
     decisions, persisted_counts, observations = [], [], []
@@ -55,6 +62,11 @@ def payload_restart_demo(*, confirm_original_replay=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] != "--worker" or sys.argv[3] not in PAYLOADS:
+    if len(sys.argv) != 4 or sys.argv[1] != "--worker" or sys.argv[3] not in (*PAYLOADS, UNACKED_VARIANT):
         raise SystemExit("This module is an internal payload-demo restart worker.")
-    print(json.dumps({"decision": submit(Path(sys.argv[2]), EVENT_ID, PAYLOADS[sys.argv[3]])}))
+    variant = sys.argv[3]
+    decision = submit(Path(sys.argv[2]), EVENT_ID, ORIGINAL if variant == UNACKED_VARIANT else PAYLOADS[variant])
+    if variant == UNACKED_VARIANT and decision == "inserted":
+        # submit() returns only after its SQLite transaction and connection have closed.
+        os._exit(UNACKED_EXIT)
+    print(json.dumps({"decision": decision}))

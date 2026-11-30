@@ -38,6 +38,8 @@ def main():
     execution.add_argument("--restart", action="store_true", help="reject changed bytes in a second worker process")
     payload.add_argument("--confirm-original-replay", action="store_true",
                          help="with --restart, send the original bytes again in a third process")
+    payload.add_argument("--lose-first-ack", action="store_true",
+                         help="with --restart, exit after committing without a reply, then try both replays")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
@@ -53,6 +55,8 @@ def main():
         payload.error("--different-event-ids requires --concurrent")
     if args.command == "payload-demo" and args.confirm_original_replay and not args.restart:
         payload.error("--confirm-original-replay requires --restart")
+    if args.command == "payload-demo" and args.lose_first_ack and not args.restart:
+        payload.error("--lose-first-ack requires --restart")
     expected = "one_effect"
     try:
         if args.command == "demo":
@@ -69,7 +73,8 @@ def main():
             report = transaction_demo(args.strategy, before_commit=args.before_commit)
         elif args.command == "payload-demo":
             if args.restart:
-                report = payload_restart_demo(confirm_original_replay=args.confirm_original_replay)
+                report = payload_restart_demo(confirm_original_replay=args.confirm_original_replay,
+                                              lose_first_ack=args.lose_first_ack)
             elif args.different_event_ids:
                 report = concurrent_distinct_events_demo()
                 expected = "two_effects"

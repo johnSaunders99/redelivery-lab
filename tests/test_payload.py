@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from redelivery.payload import initialize, submit
-from redelivery.payload_restart import _run_worker
+from redelivery.payload_restart import UNACKED_VARIANT, _run_worker, payload_restart_demo
 
 
 class PayloadIdentity(unittest.TestCase):
@@ -43,6 +43,32 @@ class PayloadIdentity(unittest.TestCase):
                                          text=True, capture_output=True, timeout=10)
                 self.assertEqual(invalid.returncode, 2)
                 self.assertEqual(invalid.stdout, "")
+
+    def test_payload_restart_replays_correctly_after_committed_write_loses_ack(self):
+        command = [sys.executable, "-m", "redelivery", "payload-demo"]
+        result = subprocess.run([*command, "--restart", "--lose-first-ack"],
+                                text=True, capture_output=True, timeout=35)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["decisions"], ["ack_unavailable", "payload_mismatch", "replayed"])
+        self.assertEqual(report["effects"], [0, 1, 1, 1])
+        self.assertEqual(report["stored_payloads"], ['{"copies":1}'] * 3)
+        self.assertEqual(report["verdict"], "one_effect")
+        invalid = subprocess.run([*command, "--lose-first-ack"], text=True, capture_output=True, timeout=10)
+        self.assertEqual(invalid.returncode, 2, invalid.stderr)
+
+    def test_payload_restart_does_not_infer_commit_from_lost_ack(self):
+        with patch("redelivery.payload_restart._run_worker",
+                   side_effect=["ack_unavailable", "payload_mismatch", "replayed"]):
+            report = payload_restart_demo(lose_first_ack=True)
+            self.assertEqual(report["effects"], [0, 0, 0, 0])
+            self.assertEqual(report["verdict"], "payload_contract_failed")
+        for code, output in ((17, '{"decision":"inserted"}'), (0, ""), (1, "")):
+            with self.subTest(code=code, output=output):
+                with patch("redelivery.payload_restart.subprocess.run",
+                           return_value=subprocess.CompletedProcess([], code, stdout=output)):
+                    with self.assertRaisesRegex(ValueError, "injected post-commit"):
+                        _run_worker("not-opened.db", UNACKED_VARIANT)
 
     def test_payload_restart_does_not_treat_worker_failure_as_rejection(self):
         with patch("redelivery.payload_restart.subprocess.run",
