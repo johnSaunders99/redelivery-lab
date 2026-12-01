@@ -6,7 +6,7 @@ import sys
 
 from .demo import consumer
 from .payload import concurrent_distinct_events_demo, concurrent_payload_demo, payload_demo
-from .payload_restart import payload_restart_demo
+from .payload_restart import payload_ack_loss_race, payload_restart_demo
 from .probe import probe
 from .race import concurrent_probe
 from .restart import restart_demo
@@ -40,6 +40,8 @@ def main():
                          help="with --restart, send the original bytes again in a third process")
     payload.add_argument("--lose-first-ack", action="store_true",
                          help="with --restart, exit after committing without a reply, then try both replays")
+    payload.add_argument("--race-replays", action="store_true",
+                         help="with --restart --lose-first-ack, start both replays together")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
@@ -57,6 +59,8 @@ def main():
         payload.error("--confirm-original-replay requires --restart")
     if args.command == "payload-demo" and args.lose_first_ack and not args.restart:
         payload.error("--lose-first-ack requires --restart")
+    if args.command == "payload-demo" and args.race_replays and not (args.restart and args.lose_first_ack):
+        payload.error("--race-replays requires --restart --lose-first-ack")
     expected = "one_effect"
     try:
         if args.command == "demo":
@@ -72,7 +76,9 @@ def main():
         elif args.command == "transaction-demo":
             report = transaction_demo(args.strategy, before_commit=args.before_commit)
         elif args.command == "payload-demo":
-            if args.restart:
+            if args.race_replays:
+                report = payload_ack_loss_race()
+            elif args.restart:
                 report = payload_restart_demo(confirm_original_replay=args.confirm_original_replay,
                                               lose_first_ack=args.lose_first_ack)
             elif args.different_event_ids:

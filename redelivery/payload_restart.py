@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .payload import CHANGED, EVENT_ID, ORIGINAL, initialize, stored_payloads, submit
+from .payload import CHANGED, EVENT_ID, ORIGINAL, _submit_concurrently, initialize, stored_payloads, submit
 
 PAYLOADS = {"original": ORIGINAL, "changed": CHANGED}
 UNACKED_VARIANT = "original-unacked"
@@ -57,6 +57,26 @@ def payload_restart_demo(*, confirm_original_replay=False, lose_first_ack=False)
         "mode": "payload_identity_restart", "event_id": EVENT_ID,
         "decisions": decisions, "effects": effects, "persisted_counts": persisted_counts,
         "stored_payloads": [value.decode("utf-8") if value is not None else None for value in observations],
+        "verdict": "one_effect" if passed else "payload_contract_failed",
+    }
+
+
+def payload_ack_loss_race():
+    with TemporaryDirectory() as tmp:
+        database = Path(tmp) / "payload.db"
+        initialize(database)
+        initial = stored_payloads(database, EVENT_ID)
+        first_decision = _run_worker(database, UNACKED_VARIANT)
+        committed = stored_payloads(database, EVENT_ID)
+        decisions = _submit_concurrently(database, [(EVENT_ID, CHANGED), (EVENT_ID, ORIGINAL)])
+        after = stored_payloads(database, EVENT_ID)
+    passed = (not initial and first_decision == "ack_unavailable" and committed == after == [ORIGINAL]
+              and decisions == ["payload_mismatch", "replayed"])
+    return {
+        "mode": "payload_ack_loss_race", "event_id": EVENT_ID,
+        "first_decision": first_decision, "replay_decisions": dict(zip(("changed", "original"), decisions)),
+        "effects": [len(initial), len(committed), len(after)],
+        "stored_payloads": [rows[0].decode("utf-8") if len(rows) == 1 else None for rows in (committed, after)],
         "verdict": "one_effect" if passed else "payload_contract_failed",
     }
 

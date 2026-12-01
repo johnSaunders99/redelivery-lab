@@ -138,7 +138,15 @@ python -m redelivery payload-demo --restart --lose-first-ack
 
 第一個程序完成 SQLite 提交後，故意以退出碼 17 結束、不輸出回報。控制程序重新開啟資料庫確認寫入，另外兩個程序分別送出不同內容與原始內容。決策為 `ack_unavailable`、`payload_mismatch`、`replayed`，三次讀回的內容仍是原始內容，列數維持 `[0, 1, 1, 1]`。`--lose-first-ack` 需要 `--restart`，並包含兩種重送，不必另加 `--confirm-original-replay`。未預期的退出不會被拿來當作已提交的證據。
 
+### 回報遺失後，同時收到兩種重送
+
+```sh
+python -m redelivery payload-demo --restart --lose-first-ack --race-replays
+```
+
+第一個子程序照舊先提交，不回報就退出。接著兩個執行緒同步起跑，各開 SQLite 連線，一個送原始內容、一個送不同內容；沒有假定哪筆先完成。`replay_decisions` 按內容類型標出 `replayed` 與 `payload_mismatch`。父程序在空庫、首次落盤後、兩種重送都結束後才獨立讀取，故 `effects` 預期為 `[0, 1, 1]`，不是兩筆重送之間的暫態計數。未加 `--race-replays` 時仍為依序重送。
+
 ## 接下來
-讓首次回報遺失後的兩種重送同時起跑，核對決策與原始資料列在並行下仍不變。
+加入一筆不同 ID 的新事件與兩種重送並行，驗證只新增屬於新 ID 的一筆資料。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

@@ -57,6 +57,24 @@ class PayloadIdentity(unittest.TestCase):
         invalid = subprocess.run([*command, "--lose-first-ack"], text=True, capture_output=True, timeout=10)
         self.assertEqual(invalid.returncode, 2, invalid.stderr)
 
+    def test_payload_ack_loss_race_preserves_the_committed_original(self):
+        command = [sys.executable, "-m", "redelivery", "payload-demo"]
+        result = subprocess.run([*command, "--restart", "--lose-first-ack", "--race-replays"],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["mode"], "payload_ack_loss_race")
+        self.assertEqual(report["first_decision"], "ack_unavailable")
+        self.assertEqual(report["replay_decisions"], {"changed": "payload_mismatch", "original": "replayed"})
+        self.assertEqual(report["effects"], [0, 1, 1])
+        self.assertEqual(report["stored_payloads"], ['{"copies":1}'] * 2)
+        self.assertEqual(report["verdict"], "one_effect")
+        for flags in ([], ["--concurrent"], ["--restart"]):
+            with self.subTest(flags=flags):
+                r = subprocess.run([*command, *flags, "--race-replays"], text=True, capture_output=True, timeout=10)
+                self.assertEqual(r.returncode, 2)
+                self.assertEqual(r.stdout, "")
+
     def test_payload_restart_does_not_infer_commit_from_lost_ack(self):
         with patch("redelivery.payload_restart._run_worker",
                    side_effect=["ack_unavailable", "payload_mismatch", "replayed"]):
