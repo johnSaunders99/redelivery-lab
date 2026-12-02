@@ -57,14 +57,14 @@ def payload_demo():
 
 
 def _submit_concurrently(database, submissions):
-    gate = Barrier(2, timeout=5)
+    gate = Barrier(len(submissions), timeout=5)
 
     def compete(submission):
         gate.wait()
         return submit(database, *submission)
 
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=len(submissions)) as pool:
             return list(pool.map(compete, submissions))
     except BrokenBarrierError as error:
         raise ValueError("concurrent payload start barrier timed out") from error
@@ -96,7 +96,7 @@ def concurrent_payload_demo(*, same_payload=False):
     }
 
 
-def _stored_jobs(database):
+def stored_jobs(database):
     with closing(sqlite3.connect(database)) as db:
         return db.execute("SELECT event_id, payload FROM jobs ORDER BY event_id").fetchall()
 
@@ -106,9 +106,9 @@ def concurrent_distinct_events_demo():
     with TemporaryDirectory() as tmp:
         database = Path(tmp) / "jobs.db"
         initialize(database)
-        before = _stored_jobs(database)
+        before = stored_jobs(database)
         decisions = _submit_concurrently(database, submissions)
-        after = _stored_jobs(database)
+        after = stored_jobs(database)
     passed = not before and decisions == ["inserted", "inserted"] and after == submissions
     return {
         "mode": "payload_identity_distinct_events",

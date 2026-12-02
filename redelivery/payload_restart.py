@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .payload import CHANGED, EVENT_ID, ORIGINAL, _submit_concurrently, initialize, stored_payloads, submit
+from .payload import CHANGED, EVENT_ID, ORIGINAL, _submit_concurrently, initialize, stored_jobs, stored_payloads, submit
 
 PAYLOADS = {"original": ORIGINAL, "changed": CHANGED}
 UNACKED_VARIANT = "original-unacked"
@@ -61,24 +61,35 @@ def payload_restart_demo(*, confirm_original_replay=False, lose_first_ack=False)
     }
 
 
-def payload_ack_loss_race():
+def payload_ack_loss_race(*, with_new_event=False):
+    submissions = [(EVENT_ID, CHANGED), (EVENT_ID, ORIGINAL)]
+    if with_new_event:
+        submissions.append(("print-2", ORIGINAL))
     with TemporaryDirectory() as tmp:
         database = Path(tmp) / "payload.db"
         initialize(database)
-        initial = stored_payloads(database, EVENT_ID)
+        initial = stored_jobs(database)
         first_decision = _run_worker(database, UNACKED_VARIANT)
-        committed = stored_payloads(database, EVENT_ID)
-        decisions = _submit_concurrently(database, [(EVENT_ID, CHANGED), (EVENT_ID, ORIGINAL)])
-        after = stored_payloads(database, EVENT_ID)
-    passed = (not initial and first_decision == "ack_unavailable" and committed == after == [ORIGINAL]
-              and decisions == ["payload_mismatch", "replayed"])
-    return {
+        committed = stored_jobs(database)
+        decisions = _submit_concurrently(database, submissions)
+        after = stored_jobs(database)
+    expected_first = [(EVENT_ID, ORIGINAL)]
+    expected_after = expected_first + submissions[2:]
+    expected_decisions = ["payload_mismatch", "replayed"] + (["inserted"] if with_new_event else [])
+    passed = (not initial and first_decision == "ack_unavailable" and committed == expected_first
+              and after == expected_after and decisions == expected_decisions)
+    report = {
         "mode": "payload_ack_loss_race", "event_id": EVENT_ID,
         "first_decision": first_decision, "replay_decisions": dict(zip(("changed", "original"), decisions)),
         "effects": [len(initial), len(committed), len(after)],
-        "stored_payloads": [rows[0].decode("utf-8") if len(rows) == 1 else None for rows in (committed, after)],
-        "verdict": "one_effect" if passed else "payload_contract_failed",
+        "stored_payloads": [next((data.decode("utf-8") for event, data in jobs if event == EVENT_ID), None)
+                            for jobs in (committed, after)],
+        "verdict": ("two_effects" if with_new_event else "one_effect") if passed else "payload_contract_failed",
     }
+    if with_new_event:
+        report["new_event"] = {"event_id": submissions[2][0], "decision": decisions[2]}
+        report["persisted_jobs"] = [{"event_id": event, "payload": data.decode("utf-8")} for event, data in after]
+    return report
 
 
 if __name__ == "__main__":

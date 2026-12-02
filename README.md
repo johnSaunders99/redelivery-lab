@@ -146,7 +146,15 @@ python -m redelivery payload-demo --restart --lose-first-ack --race-replays
 
 第一個子程序照舊先提交，不回報就退出。接著兩個執行緒同步起跑，各開 SQLite 連線，一個送原始內容、一個送不同內容；沒有假定哪筆先完成。`replay_decisions` 按內容類型標出 `replayed` 與 `payload_mismatch`。父程序在空庫、首次落盤後、兩種重送都結束後才獨立讀取，故 `effects` 預期為 `[0, 1, 1]`，不是兩筆重送之間的暫態計數。未加 `--race-replays` 時仍為依序重送。
 
+### 並行時不誤擋新事件
+
+```sh
+python -m redelivery payload-demo --restart --lose-first-ack --race-replays --with-new-event
+```
+
+三個 SQLite 連線同步起跑：同 ID 原文重送、同 ID 不同內容、不同 ID 但內容相同的新事件。只有新 ID 應為 `inserted`。`effects` 應為 `[0, 1, 2]`，`persisted_jobs` 須剛好是 `print-1` 與 `print-2` 各一筆且都保留原文。只有回報和完整資料表讀回一致才退出 0。
+
 ## 接下來
-加入一筆不同 ID 的新事件與兩種重送並行，驗證只新增屬於新 ID 的一筆資料。
+讓新事件也在同一批次送達兩次，驗證兩個事件 ID 各只有一筆落盤資料。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

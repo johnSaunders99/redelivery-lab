@@ -42,6 +42,8 @@ def main():
                          help="with --restart, exit after committing without a reply, then try both replays")
     payload.add_argument("--race-replays", action="store_true",
                          help="with --restart --lose-first-ack, start both replays together")
+    payload.add_argument("--with-new-event", action="store_true",
+                         help="with --race-replays, submit a new event ID alongside both replays")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
@@ -61,6 +63,8 @@ def main():
         payload.error("--lose-first-ack requires --restart")
     if args.command == "payload-demo" and args.race_replays and not (args.restart and args.lose_first_ack):
         payload.error("--race-replays requires --restart --lose-first-ack")
+    if args.command == "payload-demo" and args.with_new_event and not args.race_replays:
+        payload.error("--with-new-event requires --race-replays")
     expected = "one_effect"
     try:
         if args.command == "demo":
@@ -77,7 +81,9 @@ def main():
             report = transaction_demo(args.strategy, before_commit=args.before_commit)
         elif args.command == "payload-demo":
             if args.race_replays:
-                report = payload_ack_loss_race()
+                report = payload_ack_loss_race(with_new_event=args.with_new_event)
+                if args.with_new_event:
+                    expected = "two_effects"
             elif args.restart:
                 report = payload_restart_demo(confirm_original_replay=args.confirm_original_replay,
                                               lose_first_ack=args.lose_first_ack)
