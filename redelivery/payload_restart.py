@@ -61,10 +61,13 @@ def payload_restart_demo(*, confirm_original_replay=False, lose_first_ack=False)
     }
 
 
-def payload_ack_loss_race(*, with_new_event=False):
+def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False):
+    if replay_new_event and not with_new_event:
+        raise ValueError("replaying the new event requires a new event")
     submissions = [(EVENT_ID, CHANGED), (EVENT_ID, ORIGINAL)]
     if with_new_event:
-        submissions.append(("print-2", ORIGINAL))
+        new_submission = ("print-2", ORIGINAL)
+        submissions.extend([new_submission] * (2 if replay_new_event else 1))
     with TemporaryDirectory() as tmp:
         database = Path(tmp) / "payload.db"
         initialize(database)
@@ -74,10 +77,12 @@ def payload_ack_loss_race(*, with_new_event=False):
         decisions = _submit_concurrently(database, submissions)
         after = stored_jobs(database)
     expected_first = [(EVENT_ID, ORIGINAL)]
-    expected_after = expected_first + submissions[2:]
-    expected_decisions = ["payload_mismatch", "replayed"] + (["inserted"] if with_new_event else [])
+    expected_after = expected_first + submissions[2:3]
+    expected_new_decisions = ["inserted", "replayed"] if replay_new_event else ["inserted"] if with_new_event else []
+    new_decisions = decisions[2:]
     passed = (not initial and first_decision == "ack_unavailable" and committed == expected_first
-              and after == expected_after and decisions == expected_decisions)
+              and after == expected_after and decisions[:2] == ["payload_mismatch", "replayed"]
+              and sorted(new_decisions) == expected_new_decisions)
     report = {
         "mode": "payload_ack_loss_race", "event_id": EVENT_ID,
         "first_decision": first_decision, "replay_decisions": dict(zip(("changed", "original"), decisions)),
@@ -87,7 +92,11 @@ def payload_ack_loss_race(*, with_new_event=False):
         "verdict": ("two_effects" if with_new_event else "one_effect") if passed else "payload_contract_failed",
     }
     if with_new_event:
-        report["new_event"] = {"event_id": submissions[2][0], "decision": decisions[2]}
+        report["new_event"] = {"event_id": new_submission[0]}
+        if replay_new_event:
+            report["new_event"]["decisions"] = new_decisions
+        else:
+            report["new_event"]["decision"] = new_decisions[0]
         report["persisted_jobs"] = [{"event_id": event, "payload": data.decode("utf-8")} for event, data in after]
     return report
 
