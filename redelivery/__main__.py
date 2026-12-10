@@ -46,6 +46,8 @@ def main():
                          help="with --race-replays, submit a new event ID alongside both replays")
     payload.add_argument("--replay-new-event", action="store_true",
                          help="with --with-new-event, submit the new event twice in the same race")
+    payload.add_argument("--conflict-new-event", action="store_true",
+                         help="with --replay-new-event, submit different payloads for the new ID")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
@@ -69,6 +71,8 @@ def main():
         payload.error("--with-new-event requires --race-replays")
     if args.command == "payload-demo" and args.replay_new_event and not args.with_new_event:
         payload.error("--replay-new-event requires --with-new-event")
+    if args.command == "payload-demo" and args.conflict_new_event and not args.replay_new_event:
+        payload.error("--conflict-new-event requires --replay-new-event")
     expected = "one_effect"
     try:
         if args.command == "demo":
@@ -86,7 +90,8 @@ def main():
         elif args.command == "payload-demo":
             if args.race_replays:
                 report = payload_ack_loss_race(with_new_event=args.with_new_event,
-                                               replay_new_event=args.replay_new_event)
+                                               replay_new_event=args.replay_new_event,
+                                               conflict_new_event=args.conflict_new_event)
                 if args.with_new_event:
                     expected = "two_effects"
             elif args.restart:

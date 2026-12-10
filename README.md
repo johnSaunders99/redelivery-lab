@@ -162,7 +162,9 @@ python -m redelivery payload-demo --restart --lose-first-ack --race-replays --wi
 
 `new_event.decisions` 依嘗試順序回報，兩筆必須恰好一個 `inserted`、一個 `replayed`，不指定誰先獲得寫入鎖。完整資料表仍必須只有兩個 ID 各一列，`effects` 不變。
 
+在前述並行範例加上 --conflict-new-event，可用不同內容競爭新 ID。兩筆回報須各有一次 inserted 與 payload_mismatch；attempted_payloads 對應回報順序，SQLite 僅保留 inserted 那一筆的內容。
+
 ## 接下來
-讓新 ID 的兩筆同時帶不同內容，驗證成功寫入的那份內容被保留，另一份收到 `payload_mismatch`。
+交叉驗證既有 ID 在並行競爭完成後再次讀回時，原始內容仍不變。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

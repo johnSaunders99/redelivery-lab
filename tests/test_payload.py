@@ -111,6 +111,25 @@ class PayloadIdentity(unittest.TestCase):
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("--replay-new-event requires --with-new-event", invalid.stderr)
 
+    def test_payload_ack_loss_race_keeps_the_winner_of_a_new_id_conflict(self):
+        command = [sys.executable, "-m", "redelivery", "payload-demo", "--restart", "--lose-first-ack",
+                   "--race-replays", "--with-new-event"]
+        result = subprocess.run([*command, "--replay-new-event", "--conflict-new-event"],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        new = report["new_event"]
+        self.assertEqual(report["effects"], [0, 1, 2])
+        self.assertCountEqual(new["decisions"], ["inserted", "payload_mismatch"])
+        self.assertNotEqual(*new["attempted_payloads"])
+        winner = new["attempted_payloads"][new["decisions"].index("inserted")]
+        self.assertEqual(report["persisted_jobs"], [
+            {"event_id": "print-1", "payload": '{"copies":1}'},
+            {"event_id": "print-2", "payload": winner},
+        ])
+        incorrect = subprocess.run([*command, "--conflict-new-event"], capture_output=True, timeout=10)
+        self.assertEqual(incorrect.returncode, 2)
+
     def test_payload_restart_does_not_infer_commit_from_lost_ack(self):
         with patch("redelivery.payload_restart._run_worker",
                    side_effect=["ack_unavailable", "payload_mismatch", "replayed"]):
