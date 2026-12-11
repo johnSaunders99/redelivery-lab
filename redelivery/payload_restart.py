@@ -61,7 +61,8 @@ def payload_restart_demo(*, confirm_original_replay=False, lose_first_ack=False)
     }
 
 
-def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, conflict_new_event=False):
+def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, conflict_new_event=False,
+                          verify_post_race=False):
     if conflict_new_event and not replay_new_event:
         raise ValueError("conflicting new event requires two submissions")
     if replay_new_event and not with_new_event:
@@ -80,6 +81,11 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
         committed = stored_jobs(database)
         decisions = _submit_concurrently(database, submissions)
         after = stored_jobs(database)
+        followup_decisions, followup_rows = [], []
+        if verify_post_race:
+            for variant in ("original", "changed"):
+                followup_decisions.append(_run_worker(database, variant))
+                followup_rows.append(stored_jobs(database))
     expected_first = [(EVENT_ID, ORIGINAL)]
     expected_after = expected_first + submissions[2:3]
     expected_new_decisions = ["inserted", "replayed"] if replay_new_event else ["inserted"] if with_new_event else []
@@ -90,7 +96,9 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
                                           if decision == "inserted"]
     passed = (not initial and first_decision == "ack_unavailable" and committed == expected_first
               and after == expected_after and decisions[:2] == ["payload_mismatch", "replayed"]
-              and sorted(new_decisions) == expected_new_decisions)
+              and sorted(new_decisions) == expected_new_decisions
+              and (not verify_post_race or (followup_decisions == ["replayed", "payload_mismatch"]
+                                           and followup_rows == [expected_after, expected_after])))
     report = {
         "mode": "payload_ack_loss_race", "event_id": EVENT_ID,
         "first_decision": first_decision, "replay_decisions": dict(zip(("changed", "original"), decisions)),
@@ -99,6 +107,12 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
                             for jobs in (committed, after)],
         "verdict": ("two_effects" if with_new_event else "one_effect") if passed else "payload_contract_failed",
     }
+    if verify_post_race:
+        report["post_race_replays"] = {
+            "decisions": dict(zip(("original", "changed"), followup_decisions)),
+            "row_counts": [len(rows) for rows in followup_rows],
+            "rows_unchanged": followup_rows == [after, after],
+        }
     if with_new_event:
         report["new_event"] = {"event_id": new_submission[0]}
         if replay_new_event:

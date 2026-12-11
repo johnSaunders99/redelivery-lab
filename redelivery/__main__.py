@@ -48,6 +48,8 @@ def main():
                          help="with --with-new-event, submit the new event twice in the same race")
     payload.add_argument("--conflict-new-event", action="store_true",
                          help="with --replay-new-event, submit different payloads for the new ID")
+    payload.add_argument("--verify-post-race", action="store_true",
+                         help="reopen SQLite in new workers to replay the original event after the race")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")
@@ -73,6 +75,8 @@ def main():
         payload.error("--replay-new-event requires --with-new-event")
     if args.command == "payload-demo" and args.conflict_new_event and not args.replay_new_event:
         payload.error("--conflict-new-event requires --replay-new-event")
+    if args.command == "payload-demo" and args.verify_post_race and not args.race_replays:
+        payload.error("--verify-post-race requires --race-replays")
     expected = "one_effect"
     try:
         if args.command == "demo":
@@ -91,7 +95,8 @@ def main():
             if args.race_replays:
                 report = payload_ack_loss_race(with_new_event=args.with_new_event,
                                                replay_new_event=args.replay_new_event,
-                                               conflict_new_event=args.conflict_new_event)
+                                               conflict_new_event=args.conflict_new_event,
+                                               verify_post_race=args.verify_post_race)
                 if args.with_new_event:
                     expected = "two_effects"
             elif args.restart:
