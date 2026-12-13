@@ -164,9 +164,13 @@ python -m redelivery payload-demo --restart --lose-first-ack --race-replays --wi
 
 在前述並行範例加上 --conflict-new-event，可用不同內容競爭新 ID。兩筆回報須各有一次 inserted 與 payload_mismatch；attempted_payloads 對應回報順序，SQLite 僅保留 inserted 那一筆的內容。
 
-在並行範例加上 --verify-post-race，以獨立程序再次送出舊 ID 的原文及變更內容；每次退出後重讀資料表，確認筆數和內容均不變。額外驗證結果見 post_race_replays；原有 effects 仍只記錄並行階段。
+加上 `--verify-post-race`，每個 ID 的兩種內容都會分別由新程序重送。舊 ID 的結果在 `post_race_replays`，新 ID 的結果在 `new_event.post_race_replays`。每次重送後都重讀整張表，比對筆數和內容；`effects` 仍只記錄並行階段。
+
+    python -m redelivery payload-demo --restart --lose-first-ack --race-replays --with-new-event --replay-new-event --conflict-new-event --verify-post-race
+
+新 ID 的兩份內容都有可能先寫入。若 `changed` 先寫入，重送它應得到 `replayed`，而 `original` 應得到 `payload_mismatch`。判斷依據是實際寫入的位元組，不是送出順序。
 
 ## 接下來
-模擬並行結束後的新 ID 也再次送達，驗證重啟後仍與勝出內容做逐位元組比對。
+重送只改 JSON 空白的內容，驗證重啟後仍按原始位元組判定衝突，且兩列資料不變。
 
 設計動機：[Apache RocketMQ 的消費重試與逾時](https://rocketmq.apache.org/docs/featureBehavior/10consumerretrypolicy/)。這裡測的是可獨立重現的投遞語意，首版不需要 RocketMQ broker。

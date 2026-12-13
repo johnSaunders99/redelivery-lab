@@ -49,7 +49,7 @@ def main():
     payload.add_argument("--conflict-new-event", action="store_true",
                          help="with --replay-new-event, submit different payloads for the new ID")
     payload.add_argument("--verify-post-race", action="store_true",
-                         help="reopen SQLite in new workers to replay the original event after the race")
+                         help="replay both payloads for each event ID in new workers after the race")
     variant = payload.add_mutually_exclusive_group()
     variant.add_argument("--same-payload", action="store_true",
                          help="submit identical bytes instead of different bytes in the concurrent demo")

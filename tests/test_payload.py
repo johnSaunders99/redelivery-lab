@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from redelivery.payload import initialize, submit
-from redelivery.payload_restart import UNACKED_VARIANT, _run_worker, payload_restart_demo
+from redelivery.payload_restart import UNACKED_VARIANT, _run_worker, payload_ack_loss_race, payload_restart_demo
 
 
 class PayloadIdentity(unittest.TestCase):
@@ -141,8 +141,38 @@ class PayloadIdentity(unittest.TestCase):
             "decisions": {"original": "replayed", "changed": "payload_mismatch"},
             "row_counts": [2, 2], "rows_unchanged": True,
         })
+        new = report["new_event"]
+        winner = new["decisions"].index("inserted")
+        self.assertEqual(new["post_race_replays"], {
+            "decisions": {name: "replayed" if i == winner else "payload_mismatch"
+                          for i, name in enumerate(("original", "changed"))},
+            "row_counts": [2, 2], "rows_unchanged": True,
+        })
         bad = subprocess.run([*command, "--verify-post-race"], capture_output=True, timeout=10)
         self.assertEqual(bad.returncode, 2)
+
+    def test_post_race_checks_new_id_when_changed_payload_wins(self):
+        # Force a specific commit order; the restart workers still use real SQLite.
+        def reverse_order(database, submissions):
+            return [submit(database, *attempt) for attempt in reversed(submissions)][::-1]
+
+        with patch("redelivery.payload_restart._submit_concurrently", reverse_order):
+            report = payload_ack_loss_race(with_new_event=True, replay_new_event=True,
+                                           conflict_new_event=True, verify_post_race=True)
+        self.assertEqual(report["verdict"], "two_effects")
+        self.assertEqual(report["persisted_jobs"][1]["payload"], '{"copies":2}')
+        self.assertEqual(report["new_event"]["post_race_replays"]["decisions"],
+                         {"original": "payload_mismatch", "changed": "replayed"})
+
+    def test_bad_new_id_replay_fails_even_when_row_count_is_correct(self):
+        def misreport(database, variant, event_id="print-1"):
+            result = _run_worker(database, variant, event_id)
+            return "replayed" if event_id == "print-2" else result
+
+        with patch("redelivery.payload_restart._run_worker", misreport):
+            report = payload_ack_loss_race(with_new_event=True, verify_post_race=True)
+        self.assertTrue(report["new_event"]["post_race_replays"]["rows_unchanged"])
+        self.assertEqual(report["verdict"], "payload_contract_failed")
 
     def test_payload_restart_does_not_infer_commit_from_lost_ack(self):
         with patch("redelivery.payload_restart._run_worker",

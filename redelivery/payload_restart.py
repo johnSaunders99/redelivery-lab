@@ -13,10 +13,10 @@ UNACKED_VARIANT = "original-unacked"
 UNACKED_EXIT = 17
 
 
-def _run_worker(database, variant):
+def _run_worker(database, variant, event_id=EVENT_ID):
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "redelivery.payload_restart", "--worker", str(database), variant],
+            [sys.executable, "-m", "redelivery.payload_restart", "--worker", str(database), variant, event_id],
             capture_output=True, encoding="utf-8", timeout=10,
         )
     except subprocess.TimeoutExpired as error:
@@ -61,6 +61,18 @@ def payload_restart_demo(*, confirm_original_replay=False, lose_first_ack=False)
     }
 
 
+def _post_race_replays(database, event_id, after):
+    decisions, snapshots = {}, []
+    for variant in PAYLOADS:
+        decisions[variant] = _run_worker(database, variant, event_id)
+        snapshots.append(stored_jobs(database))
+    return {
+        "decisions": decisions,
+        "row_counts": [len(rows) for rows in snapshots],
+        "rows_unchanged": all(rows == after for rows in snapshots),
+    }
+
+
 def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, conflict_new_event=False,
                           verify_post_race=False):
     if conflict_new_event and not replay_new_event:
@@ -81,11 +93,11 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
         committed = stored_jobs(database)
         decisions = _submit_concurrently(database, submissions)
         after = stored_jobs(database)
-        followup_decisions, followup_rows = [], []
+        followups = {}
         if verify_post_race:
-            for variant in ("original", "changed"):
-                followup_decisions.append(_run_worker(database, variant))
-                followup_rows.append(stored_jobs(database))
+            followups[EVENT_ID] = _post_race_replays(database, EVENT_ID, after)
+            if with_new_event:
+                followups[new_submission[0]] = _post_race_replays(database, new_submission[0], after)
     expected_first = [(EVENT_ID, ORIGINAL)]
     expected_after = expected_first + submissions[2:3]
     expected_new_decisions = ["inserted", "replayed"] if replay_new_event else ["inserted"] if with_new_event else []
@@ -96,9 +108,13 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
                                           if decision == "inserted"]
     passed = (not initial and first_decision == "ack_unavailable" and committed == expected_first
               and after == expected_after and decisions[:2] == ["payload_mismatch", "replayed"]
-              and sorted(new_decisions) == expected_new_decisions
-              and (not verify_post_race or (followup_decisions == ["replayed", "payload_mismatch"]
-                                           and followup_rows == [expected_after, expected_after])))
+              and sorted(new_decisions) == expected_new_decisions)
+    # The candidate that was inserted, not its submission order, determines the winner.
+    for event_id, replay in followups.items():
+        expected = {variant: "replayed" if (event_id, payload) in expected_after else "payload_mismatch"
+                    for variant, payload in PAYLOADS.items()}
+        if not replay["rows_unchanged"] or replay["decisions"] != expected:
+            passed = False
     report = {
         "mode": "payload_ack_loss_race", "event_id": EVENT_ID,
         "first_decision": first_decision, "replay_decisions": dict(zip(("changed", "original"), decisions)),
@@ -108,13 +124,11 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
         "verdict": ("two_effects" if with_new_event else "one_effect") if passed else "payload_contract_failed",
     }
     if verify_post_race:
-        report["post_race_replays"] = {
-            "decisions": dict(zip(("original", "changed"), followup_decisions)),
-            "row_counts": [len(rows) for rows in followup_rows],
-            "rows_unchanged": followup_rows == [after, after],
-        }
+        report["post_race_replays"] = followups[EVENT_ID]
     if with_new_event:
         report["new_event"] = {"event_id": new_submission[0]}
+        if verify_post_race:
+            report["new_event"]["post_race_replays"] = followups[new_submission[0]]
         if replay_new_event:
             report["new_event"]["decisions"] = new_decisions
             if conflict_new_event:
@@ -126,10 +140,12 @@ def payload_ack_loss_race(*, with_new_event=False, replay_new_event=False, confl
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] != "--worker" or sys.argv[3] not in (*PAYLOADS, UNACKED_VARIANT):
+    if (len(sys.argv) not in (4, 5) or sys.argv[1] != "--worker"
+            or sys.argv[3] not in (*PAYLOADS, UNACKED_VARIANT)):
         raise SystemExit("This module is an internal payload-demo restart worker.")
     variant = sys.argv[3]
-    decision = submit(Path(sys.argv[2]), EVENT_ID, ORIGINAL if variant == UNACKED_VARIANT else PAYLOADS[variant])
+    event_id = sys.argv[4] if len(sys.argv) == 5 else EVENT_ID
+    decision = submit(Path(sys.argv[2]), event_id, ORIGINAL if variant == UNACKED_VARIANT else PAYLOADS[variant])
     if variant == UNACKED_VARIANT and decision == "inserted":
         # submit() returns only after its SQLite transaction and connection have closed.
         os._exit(UNACKED_EXIT)
