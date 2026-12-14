@@ -151,6 +151,27 @@ class PayloadIdentity(unittest.TestCase):
         bad = subprocess.run([*command, "--verify-post-race"], capture_output=True, timeout=10)
         self.assertEqual(bad.returncode, 2)
 
+    def test_post_race_json_whitespace_preserves_exact_bytes(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        from redelivery.payload import stored_jobs
+
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "events.sqlite"
+            initialize(db)
+            self.assertEqual(_run_worker(db, "original", "print-1"), "inserted")
+            self.assertEqual(_run_worker(db, "original", "print-2"), "inserted")
+            before = stored_jobs(db)
+            replay = subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; from redelivery.payload import submit; "
+                 "print(submit(sys.argv[1], 'print-2', b'{ \"copies\": 1 }'))", str(db)],
+                capture_output=True, text=True, check=True, timeout=10)
+            self.assertEqual(replay.stdout.strip(), "payload_mismatch")
+            self.assertEqual(stored_jobs(db), before)
+            self.assertEqual(len(before), 2)
+
     def test_post_race_checks_new_id_when_changed_payload_wins(self):
         # Force a specific commit order; the restart workers still use real SQLite.
         def reverse_order(database, submissions):
