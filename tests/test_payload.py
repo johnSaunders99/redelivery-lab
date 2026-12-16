@@ -172,6 +172,20 @@ class PayloadIdentity(unittest.TestCase):
             self.assertEqual(stored_jobs(db), before)
             self.assertEqual(len(before), 2)
 
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "order.sqlite"
+            initialize(db)
+            original = b'{"copies":1,"tray":2}'
+            reordered = b'{"tray":2,"copies":1}'
+            self.assertEqual(json.loads(original), json.loads(reordered))
+            self.assertEqual(submit(db, "print-2", original), "inserted")
+            worker = "import sys; from redelivery.payload import submit; print(submit(sys.argv[1], 'print-2', bytes.fromhex(sys.argv[2])))"
+            for data, decision in ((reordered, "payload_mismatch"), (original, "replayed")):
+                run = subprocess.run([sys.executable, "-c", worker, str(db), data.hex()],
+                                     capture_output=True, text=True, check=True, timeout=10)
+                self.assertEqual(run.stdout.strip(), decision)
+                self.assertEqual(stored_jobs(db), [("print-2", original)])
+
     def test_post_race_checks_new_id_when_changed_payload_wins(self):
         # Force a specific commit order; the restart workers still use real SQLite.
         def reverse_order(database, submissions):
