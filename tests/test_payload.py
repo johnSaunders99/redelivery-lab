@@ -186,6 +186,20 @@ class PayloadIdentity(unittest.TestCase):
                 self.assertEqual(run.stdout.strip(), decision)
                 self.assertEqual(stored_jobs(db), [("print-2", original)])
 
+    def test_post_race_identical_bytes_insert_once_per_distinct_id(self):
+        from redelivery.payload import ORIGINAL, stored_jobs
+
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "distinct.sqlite"
+            initialize(db)
+            for event in ("print-1", "print-2"):
+                self.assertEqual(_run_worker(db, "original", event), "inserted")
+            expected = [("print-1", ORIGINAL), ("print-2", ORIGINAL)]
+            self.assertEqual(stored_jobs(db), expected)
+            for event in ("print-2", "print-1"):
+                self.assertEqual(_run_worker(db, "original", event), "replayed")
+                self.assertEqual(stored_jobs(db), expected)
+
     def test_post_race_checks_new_id_when_changed_payload_wins(self):
         # Force a specific commit order; the restart workers still use real SQLite.
         def reverse_order(database, submissions):
