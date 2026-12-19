@@ -200,6 +200,18 @@ class PayloadIdentity(unittest.TestCase):
                 self.assertEqual(_run_worker(db, "original", event), "replayed")
                 self.assertEqual(stored_jobs(db), expected)
 
+    def test_post_race_conflicting_payload_does_not_affect_other_id(self):
+        from redelivery.payload import ORIGINAL, stored_jobs
+
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "isolation.sqlite"
+            initialize(db)
+            for event in ("print-1", "print-2"):
+                self.assertEqual(_run_worker(db, "original", event), "inserted")
+            self.assertEqual(_run_worker(db, "changed", "print-1"), "payload_mismatch")
+            self.assertEqual(_run_worker(db, "original", "print-2"), "replayed")
+            self.assertEqual(stored_jobs(db), [("print-1", ORIGINAL), ("print-2", ORIGINAL)])
+
     def test_post_race_checks_new_id_when_changed_payload_wins(self):
         # Force a specific commit order; the restart workers still use real SQLite.
         def reverse_order(database, submissions):
